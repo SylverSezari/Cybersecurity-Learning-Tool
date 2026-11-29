@@ -4,6 +4,6 @@ for (const buttonId of ["userLogoutButton", "adminLogoutButton"]) {
 	button?.addEventListener("click", () => {
 		sessionStorage.removeItem("access_token");
 		sessionStorage.removeItem("token_type");
-		window.location.replace("/logout");
+		window.location.replace(window.appUrl("/logout"));
 	});
 }

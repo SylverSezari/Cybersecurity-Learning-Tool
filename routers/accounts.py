@@ -415,7 +415,7 @@ def _set_access_cookie(response: Response, request: Request, token: str) -> None
         httponly=True,
         secure=request.url.scheme == "https",
         samesite="lax",
-        path="/",
+        path=settings.root_path or "/",
     )
 
 

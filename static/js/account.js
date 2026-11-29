@@ -282,7 +282,7 @@ function renderChapters() {
 
 async function apiRequest(path, options = {}) {
 	// Centralize bearer authentication, JSON headers, and user-facing API errors.
-	const response = await fetch(path, {
+	const response = await fetch(window.appUrl(path), {
 		...options,
 		headers: {
 			Authorization: `Bearer ${accessToken}`,
@@ -898,7 +898,7 @@ document.getElementById("importAccountsForm").addEventListener("submit", async (
 	event.preventDefault();
 	const form = event.currentTarget;
 	try {
-		const response = await fetch("/api/accounts/import-csv", {
+		const response = await fetch(window.appUrl("/api/accounts/import-csv"), {
 			method: "POST",
 			headers: { Authorization: `Bearer ${accessToken}` },
 			body: new FormData(form),

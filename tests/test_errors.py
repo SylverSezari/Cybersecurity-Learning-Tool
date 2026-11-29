@@ -100,3 +100,44 @@ async def test_browser_not_found_uses_error_page(client: AsyncClient):
 
     assert response.status_code == 404
     assert "Die angeforderte Seite wurde nicht gefunden." in response.text
+
+
+@pytest.mark.anyio
+async def test_subpath_prefix_applies_to_templates_redirects_and_assets(
+    client: AsyncClient,
+    admin_auth_headers: dict[str, str],
+    monkeypatch,
+):
+    from pathlib import Path
+    import challenge_pages
+    import main
+
+    subpath = "/Cybersecurity-Learning-Tool"
+    monkeypatch.setattr(main.app, "root_path", subpath)
+    monkeypatch.setattr(main.settings, "root_path", subpath)
+    monkeypatch.setitem(main.templates.env.globals, "root_path", subpath)
+    monkeypatch.setitem(challenge_pages.templates.env.globals, "root_path", subpath)
+
+    login_response = await client.get("/login")
+    assert login_response.status_code == 200
+    assert f'<meta name="root-path" content="{subpath}">' in login_response.text
+    assert f'href="http://test{subpath}/static/css/theme.css"' in login_response.text
+    assert 'window.appUrl("/login")' in login_response.text
+
+    logout_response = await client.get("/logout", follow_redirects=False)
+    assert logout_response.status_code == 303
+    assert logout_response.headers["location"] == f"{subpath}/login"
+    assert f"Path={subpath}" in logout_response.headers["set-cookie"]
+
+    challenge_response = await client.get("/challenge", headers=admin_auth_headers)
+    assert challenge_response.status_code == 200
+    assert f'<meta name="root-path" content="{subpath}">' in challenge_response.text
+    assert f'href="http://test{subpath}/"' in challenge_response.text
+
+    templates_dir = Path(__file__).resolve().parent.parent / "templates"
+    for subfolder in ("exercises", "challenges"):
+        for html_file in (templates_dir / subfolder).glob("*.html"):
+            content = html_file.read_text(encoding="utf-8")
+            assert 'href="/static/' not in content, html_file.name
+            assert 'src="/static/' not in content, html_file.name
+

@@ -23,7 +23,7 @@ async function loadExercise() {
 		);
 		// Resolve lesson-relative assets from the app root after converting the response to srcdoc.
 		const base = documentContent.createElement("base");
-		base.href = `${window.location.origin}/`;
+		base.href = `${window.location.origin}${window.appUrl("/")}`;
 		documentContent.head.prepend(base);
 		const solutions = JSON.parse(exerciseFrame.dataset.exerciseSolutions || "[]");
 		// Deliver the answer key only after the iframe has loaded its lesson script.
@@ -78,7 +78,7 @@ async function submitExerciseCompletion(answers) {
 
 	try {
 		const response = await fetch(
-			`/api/progress/exercises/${exerciseFrame?.dataset.exerciseId || completeButton?.dataset.exerciseId}/complete`,
+			window.appUrl(`/api/progress/exercises/${exerciseFrame?.dataset.exerciseId || completeButton?.dataset.exerciseId}/complete`),
 			request,
 		);
 		if (!response.ok) {

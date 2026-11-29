@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import models
 from account_access import require_user_account
+from config import settings
 from database import get_db
 from leaderboard import challenge_end_leaderboard, format_time
 from randomized_challenges import (
@@ -23,6 +24,7 @@ from security import Principal, get_current_principal, get_page_principal
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
+templates.env.globals["root_path"] = settings.root_path
 CHALLENGES_DIRECTORY = Path(__file__).resolve().parent / "templates" / "challenges"
 
 

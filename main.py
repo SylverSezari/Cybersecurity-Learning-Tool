@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import challenge_pages
 import models
+from config import settings
 from database import engine, get_db, init_db
 from exercise_progress import get_exercise_progress
 from leaderboard import home_leaderboard
@@ -41,19 +42,19 @@ async def lifespan(_app: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(lifespan=lifespan, root_path=settings.root_path)
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 templates = Jinja2Templates(directory="templates")
+templates.env.globals["root_path"] = settings.root_path
 EXERCISES_DIRECTORY = Path(__file__).resolve().parent / "templates" / "exercises"
 
 
 def _is_html_page_request(request: Request) -> bool:
-    return (
-        "text/html" in request.headers.get("accept", "")
-        and not request.url.path.startswith("/api/")
-    )
+    return "text/html" in request.headers.get(
+        "accept", ""
+    ) and not request.url.path.startswith("/api/")
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -262,7 +263,7 @@ async def session_expired_page(request: Request):
     )
     response.delete_cookie(
         "access_token",
-        path="/",
+        path=settings.root_path or "/",
         secure=request.url.scheme == "https",
         httponly=True,
         samesite="lax",
@@ -278,10 +279,13 @@ async def logout(
 ):
     # Clear the browser's HTTP-only access cookie and return to sign-in.
     await challenge_pages.abandon_active_run(db, principal)
-    response = RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+    response = RedirectResponse(
+        url=request.url_for("login_page").path,
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
     response.delete_cookie(
         "access_token",
-        path="/",
+        path=settings.root_path or "/",
         secure=request.url.scheme == "https",
         httponly=True,
         samesite="lax",
@@ -369,7 +373,11 @@ async def chapter_task(
 
     first_exercise = chapter.exercises[0]
     return RedirectResponse(
-        url=f"/chapters/{chapter.id}/exercises/{first_exercise.id}",
+        url=request.url_for(
+            "task_exercise",
+            chapter_id=str(chapter.id),
+            exercise_id=str(first_exercise.id),
+        ),
         status_code=status.HTTP_303_SEE_OTHER,
     )
 

@@ -2,6 +2,7 @@
 <!doctype html>
 <html lang="de" data-theme="light">
 	<head>
+		<meta name="root-path" content="{{ root_path }}">
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="theme-color" content="#f5f7fa" />
@@ -18,10 +19,14 @@
 			href="{{ url_for('static', path='css/main.css') }}?v=4"
 		/>
 		<script>
+			window.appRootPath = (
+				document.querySelector('meta[name="root-path"]')?.getAttribute("content") || ""
+			).replace(/\/+$/, "");
+			window.appUrl = (path) => `${window.appRootPath}${path.startsWith("/") ? path : `/${path}`}`;
 			// Avoid flashing protected content while the async session check is pending.
 			if (
-				window.location.pathname !== "/login"
-				&& window.location.pathname !== "/session-expired"
+				window.location.pathname !== window.appUrl("/login")
+				&& window.location.pathname !== window.appUrl("/session-expired")
 			) {
 				document.documentElement.dataset.authPending = "true";
 			}

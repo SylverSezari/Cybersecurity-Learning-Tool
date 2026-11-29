@@ -11,7 +11,7 @@ function redirectToSessionExpired() {
 	if (sessionRedirectStarted) return;
 	sessionRedirectStarted = true;
 	clearStoredSession();
-	window.location.replace("/session-expired");
+	window.location.replace(window.appUrl("/session-expired"));
 }
 
 const authenticatedFetch = window.fetch.bind(window);
@@ -19,31 +19,31 @@ window.fetch = async (...args) => {
 	const response = await authenticatedFetch(...args);
 	if (
 		response.status === 401
-		&& currentPath !== "/login"
-		&& currentPath !== "/session-expired"
+		&& currentPath !== window.appUrl("/login")
+		&& currentPath !== window.appUrl("/session-expired")
 	) {
 		redirectToSessionExpired();
 	}
 	return response;
 };
 
-if (currentPath === "/session-expired") {
+if (currentPath === window.appUrl("/session-expired")) {
 	clearStoredSession();
-} else if (currentPath !== "/login") {
+} else if (currentPath !== window.appUrl("/login")) {
 	const accessToken = sessionStorage.getItem("access_token");
-	const adminPage = currentPath === "/account";
+	const adminPage = currentPath === window.appUrl("/account");
 
 	function redirectToLogin() {
 		// Remove stale credentials before navigating so the guard cannot loop on them.
 		clearStoredSession();
-		window.location.replace("/login");
+		window.location.replace(window.appUrl("/login"));
 	}
 
 	if (!accessToken) {
 		redirectToLogin();
 	} else {
 		// The server is authoritative: a stored token may be expired or its account deleted.
-		fetch("/api/accounts/session", {
+		fetch(window.appUrl("/api/accounts/session"), {
 			headers: { Authorization: `Bearer ${accessToken}` },
 		})
 			.then(async (response) => {
@@ -56,7 +56,7 @@ if (currentPath === "/session-expired") {
 				}
 				const session = await response.json();
 				if (adminPage && session.role !== "admin") {
-					window.location.replace("/");
+					window.location.replace(window.appUrl("/"));
 					return;
 				}
 				if (session.role === "admin") {

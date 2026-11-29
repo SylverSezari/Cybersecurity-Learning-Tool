@@ -10,6 +10,7 @@ if sys.platform == "win32":
 # Set test configuration before importing the app, which reads these values at import time.
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./test_tool.db"
 os.environ["SECRET_KEY"] = "test-secret-key-for-testing-only"
+os.environ["ROOT_PATH"] = ""
 
 os.environ["ADMIN"] = "test_admin"
 os.environ["ADMIN_PASSWORD"] = "test_password"

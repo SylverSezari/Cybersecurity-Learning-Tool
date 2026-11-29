@@ -26,7 +26,7 @@ async function loadChallenge() {
 		);
 		// srcdoc has no file URL, so this base keeps relative challenge assets resolvable.
 		const base = documentContent.createElement("base");
-		base.href = `${window.location.origin}/`;
+		base.href = `${window.location.origin}${window.appUrl("/")}`;
 		documentContent.head.prepend(base);
 		// Send type hints only; expected values stay on the server for answer checking.
 		challengeFrame.addEventListener("load", () => {
@@ -56,7 +56,7 @@ async function checkChallengeAnswers(answers) {
 	challengeContinue.disabled = true;
 	try {
 		const response = await fetch(
-			`/api/challenges/${challengeFrame.dataset.challengeId}/check`,
+			window.appUrl(`/api/challenges/${challengeFrame.dataset.challengeId}/check`),
 			{
 				method: "POST",
 				headers: {
@@ -114,20 +114,23 @@ window.addEventListener("message", (event) => {
 });
 
 // Leaving the challenge UI cancels the run before navigating to another link.
+const challengePathPattern = new RegExp(
+	`^${(window.appRootPath || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/challenge(?:/|$)`,
+);
 document.addEventListener("click", async (event) => {
 	const anchor = event.target.closest("a[href]");
 	if (!anchor || anchor.target || anchor.hasAttribute("download")) return;
 	const destination = new URL(anchor.href, window.location.href);
 	if (
 		destination.origin === window.location.origin
-		&& /^\/challenge(?:\/|$)/.test(destination.pathname)
+		&& challengePathPattern.test(destination.pathname)
 	) {
 		return;
 	}
 
 	event.preventDefault();
 	try {
-		const response = await fetch("/api/challenges/run/abandon", {
+		const response = await fetch(window.appUrl("/api/challenges/run/abandon"), {
 			method: "POST",
 			headers: { Authorization: `Bearer ${challengeToken}` },
 			keepalive: true,

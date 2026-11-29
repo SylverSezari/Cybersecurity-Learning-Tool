@@ -24,10 +24,29 @@ async function loadChallenge() {
 			await response.text(),
 			"text/html",
 		);
-		// srcdoc has no file URL, so this base keeps relative challenge assets resolvable.
+		// Rewrite challenge asset URLs and set base so srcdoc never resolves against /challenge/.
+		const appRootBaseUrl = `${window.location.origin}${window.appUrl("/")}`;
 		const base = documentContent.createElement("base");
-		base.href = `${window.location.origin}${window.appUrl("/")}`;
+		base.setAttribute("href", appRootBaseUrl);
 		documentContent.head.prepend(base);
+		for (const element of documentContent.querySelectorAll("[href], [src]")) {
+			for (const attribute of ["href", "src"]) {
+				const rawValue = element.getAttribute(attribute);
+				if (
+					!rawValue
+					|| rawValue.startsWith("#")
+					|| rawValue.startsWith("//")
+					|| /^[a-z][a-z0-9+.-]*:/i.test(rawValue)
+				) {
+					continue;
+				}
+				const appRelativePath = rawValue.startsWith("/") ? rawValue : `/${rawValue}`;
+				element.setAttribute(
+					attribute,
+					`${window.location.origin}${window.appUrl(appRelativePath)}`,
+				);
+			}
+		}
 		// Send type hints only; expected values stay on the server for answer checking.
 		challengeFrame.addEventListener("load", () => {
 			challengeFrame.contentWindow?.postMessage(

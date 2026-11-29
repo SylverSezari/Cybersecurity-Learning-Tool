@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import jwt
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import settings
 
@@ -140,4 +141,55 @@ async def test_subpath_prefix_applies_to_templates_redirects_and_assets(
             content = html_file.read_text(encoding="utf-8")
             assert 'href="/static/' not in content, html_file.name
             assert 'src="/static/' not in content, html_file.name
+
+
+@pytest.mark.anyio
+async def test_subpath_cookie_takes_precedence_over_stale_root_cookie(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_auth_headers: dict[str, str],
+    user_auth_headers: dict[str, str],
+    tmp_path,
+    monkeypatch,
+):
+    import main
+    import models
+
+    chapter = models.Chapter(title="Cookie order chapter", position=0, active=True)
+    db_session.add(chapter)
+    await db_session.commit()
+    first = models.Exercise(
+        title="Intro lesson",
+        html_filename="intro.html",
+        solution=[],
+        requires_previous=False,
+        chapter_id=chapter.id,
+        position=0,
+    )
+    second = models.Exercise(
+        title="Locked lesson",
+        html_filename="locked.html",
+        solution=[42],
+        requires_previous=True,
+        chapter_id=chapter.id,
+        position=1,
+    )
+    db_session.add_all([first, second])
+    await db_session.commit()
+    (tmp_path / "intro.html").write_text("<h1>Intro</h1>", encoding="utf-8")
+    (tmp_path / "locked.html").write_text("<h1>Locked</h1>", encoding="utf-8")
+    monkeypatch.setattr(main, "EXERCISES_DIRECTORY", tmp_path)
+
+    user_token = user_auth_headers["Authorization"].split(" ", 1)[1]
+    admin_token = admin_auth_headers["Authorization"].split(" ", 1)[1]
+    response = await client.get(
+        f"/chapters/{chapter.id}/exercises/{first.id}",
+        headers={"Cookie": f"access_token={user_token}; access_token={admin_token}"},
+    )
+
+    assert response.status_code == 200
+    assert 'id="completeExercise"' in response.text
+    assert "Als abgeschlossen markieren" in response.text
+    assert "Gesperrt" in response.text
+
 

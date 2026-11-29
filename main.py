@@ -268,6 +268,14 @@ async def session_expired_page(request: Request):
         httponly=True,
         samesite="lax",
     )
+    if settings.root_path:
+        response.delete_cookie(
+            "access_token",
+            path="/",
+            secure=request.url.scheme == "https",
+            httponly=True,
+            samesite="lax",
+        )
     return response
 
 
@@ -290,6 +298,14 @@ async def logout(
         httponly=True,
         samesite="lax",
     )
+    if settings.root_path:
+        response.delete_cookie(
+            "access_token",
+            path="/",
+            secure=request.url.scheme == "https",
+            httponly=True,
+            samesite="lax",
+        )
     return response
 
 

@@ -1,6 +1,7 @@
 """Hash passwords and validate the bearer tokens used by API and page routes."""
 
 from datetime import UTC, datetime, timedelta
+from http import cookies as http_cookies
 from typing import Annotated, Literal, TypedDict
 
 import jwt
@@ -99,6 +100,20 @@ async def get_current_principal(
     )
 
 
+def _extract_cookie_token(request: Request) -> str | None:
+    # Browsers send longer-path cookies first (RFC 6265); Starlette's dict keeps the last.
+    # Prefer the first matching cookie so a subpath token beats a stale root "/" cookie.
+    raw_cookie = request.headers.get("cookie")
+    if raw_cookie:
+        for chunk in raw_cookie.split(";"):
+            if "=" not in chunk:
+                continue
+            key, val = chunk.split("=", 1)
+            if key.strip() == "access_token":
+                return http_cookies._unquote(val.strip())
+    return request.cookies.get("access_token")
+
+
 # Browser navigations cannot send Authorization headers, so accept the login cookie here.
 async def get_page_principal(
     request: Request,
@@ -110,7 +125,7 @@ async def get_page_principal(
     token = (
         credentials.credentials
         if credentials is not None
-        else request.cookies.get("access_token")
+        else _extract_cookie_token(request)
     )
     return _principal_from_token(token)
 
@@ -126,7 +141,7 @@ async def get_optional_page_principal(
     token = (
         credentials.credentials
         if credentials is not None
-        else request.cookies.get("access_token")
+        else _extract_cookie_token(request)
     )
     if token is None:
         return None

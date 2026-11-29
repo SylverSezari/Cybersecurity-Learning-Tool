@@ -21,10 +21,29 @@ async function loadExercise() {
 			await response.text(),
 			"text/html",
 		);
-		// Resolve lesson-relative assets from the app root after converting the response to srcdoc.
+		// Rewrite lesson asset URLs and set base so srcdoc never resolves against /chapters/.../exercises/.
+		const appRootBaseUrl = `${window.location.origin}${window.appUrl("/")}`;
 		const base = documentContent.createElement("base");
-		base.href = `${window.location.origin}${window.appUrl("/")}`;
+		base.setAttribute("href", appRootBaseUrl);
 		documentContent.head.prepend(base);
+		for (const element of documentContent.querySelectorAll("[href], [src]")) {
+			for (const attribute of ["href", "src"]) {
+				const rawValue = element.getAttribute(attribute);
+				if (
+					!rawValue
+					|| rawValue.startsWith("#")
+					|| rawValue.startsWith("//")
+					|| /^[a-z][a-z0-9+.-]*:/i.test(rawValue)
+				) {
+					continue;
+				}
+				const appRelativePath = rawValue.startsWith("/") ? rawValue : `/${rawValue}`;
+				element.setAttribute(
+					attribute,
+					`${window.location.origin}${window.appUrl(appRelativePath)}`,
+				);
+			}
+		}
 		const solutions = JSON.parse(exerciseFrame.dataset.exerciseSolutions || "[]");
 		// Deliver the answer key only after the iframe has loaded its lesson script.
 		exerciseFrame.addEventListener("load", () => {

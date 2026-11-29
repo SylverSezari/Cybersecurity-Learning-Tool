@@ -407,6 +407,15 @@ async def login(
 
 
 def _set_access_cookie(response: Response, request: Request, token: str) -> None:
+    # Clear any legacy root-path cookie when hosted under a subpath so it cannot shadow it.
+    if settings.root_path:
+        response.delete_cookie(
+            "access_token",
+            path="/",
+            secure=request.url.scheme == "https",
+            httponly=True,
+            samesite="lax",
+        )
     # Set the browser-session cookie with transport and script-access protections.
     response.set_cookie(
         "access_token",

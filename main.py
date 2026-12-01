@@ -44,7 +44,8 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(lifespan=lifespan, root_path=settings.root_path)
 
-app.mount("/static", StaticFiles(directory="static"), name="static")
+BASE_DIR = Path(__file__).resolve().parent
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 templates = Jinja2Templates(directory="templates")
 templates.env.globals["root_path"] = settings.root_path

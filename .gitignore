@@ -5,3 +5,4 @@
 __pycache__/
 words_english.txt
 words_german.txt
+test_subpath.py

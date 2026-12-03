@@ -14,7 +14,7 @@ import models
 from account_access import require_user_account
 from config import settings
 from database import get_db
-from leaderboard import challenge_end_leaderboard, format_time
+from leaderboard import challenge_end_leaderboard, format_time, registered_klassen
 from randomized_challenges import (
     generate_practice_challenge,
     generate_randomized_challenge,
@@ -54,10 +54,18 @@ async def abandon_active_run(
     await db.commit()
 
 
-async def ordered_challenges(db: AsyncSession) -> list[models.Challenge]:
+async def ordered_challenges(
+    db: AsyncSession,
+    *,
+    active_only: bool = False,
+) -> list[models.Challenge]:
     """Return the one canonical sequence used by pages and API endpoints."""
+    statement = select(models.Challenge)
+    if active_only:
+        statement = statement.where(models.Challenge.active.is_(True))
     result = await db.execute(
-        select(models.Challenge).order_by(
+        statement.order_by(
+            models.Challenge.active.desc(),
             models.Challenge.position,
             models.Challenge.id,
         )
@@ -97,7 +105,10 @@ async def challenge_intro(
                 )
             await abandon_active_run(db, principal)
 
-    challenges = await ordered_challenges(db)
+    challenges = await ordered_challenges(
+        db,
+        active_only=principal["role"] != "admin",
+    )
     return templates.TemplateResponse(
         request,
         "challenge_intro.html",
@@ -123,7 +134,10 @@ async def start_challenge(
         if principal["role"] == "user"
         else None
     )
-    challenges = await ordered_challenges(db)
+    challenges = await ordered_challenges(
+        db,
+        active_only=principal["role"] != "admin",
+    )
     if not challenges:
         return RedirectResponse(
             url=request.url_for("challenge_intro"),
@@ -184,9 +198,17 @@ async def challenge_victory(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     principal: Annotated[Principal, Depends(get_page_principal)],
+    klasse: str | None = None,
 ):
     """Show a learner's finished time or the leaderboard after admin practice."""
     if principal["role"] == "admin":
+        leaderboard_klassen = await registered_klassen(db)
+        selected_klasse = klasse or None
+        if selected_klasse is not None and selected_klasse not in leaderboard_klassen:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid leaderboard class",
+            )
         return templates.TemplateResponse(
             request,
             "challenge_victory.html",
@@ -196,7 +218,13 @@ async def challenge_victory(
                 "previous_record": None,
                 "is_record": False,
                 "is_admin": True,
-                "leaderboard": await challenge_end_leaderboard(db, None),
+                "leaderboard": await challenge_end_leaderboard(
+                    db,
+                    None,
+                    klasse=selected_klasse,
+                ),
+                "leaderboard_klassen": leaderboard_klassen,
+                "leaderboard_klasse": selected_klasse or "",
             },
         )
 
@@ -207,10 +235,22 @@ async def challenge_victory(
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
+    leaderboard_klassen = [account.klasse]
+    selected_klasse = klasse or None
+    if selected_klasse is not None and selected_klasse != account.klasse:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid leaderboard class",
+        )
+
     elapsed_ms = int((account.end_time - account.start_time).total_seconds() * 1000)
     previous_record = account.previous_record_time
     is_record = previous_record is None or elapsed_ms < previous_record
-    leaderboard = await challenge_end_leaderboard(db, account.id)
+    leaderboard = await challenge_end_leaderboard(
+        db,
+        account.id,
+        klasse=selected_klasse,
+    )
     return templates.TemplateResponse(
         request,
         "challenge_victory.html",
@@ -223,6 +263,8 @@ async def challenge_victory(
             "is_record": is_record,
             "is_admin": False,
             "leaderboard": leaderboard,
+            "leaderboard_klassen": leaderboard_klassen,
+            "leaderboard_klasse": selected_klasse or "",
         },
     )
 
@@ -249,7 +291,7 @@ async def play_challenge(
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
-    challenges = await ordered_challenges(db)
+    challenges = await ordered_challenges(db, active_only=not is_admin)
     challenge_ids = [item.id for item in challenges]
     if is_admin:
         if challenge_id not in challenge_ids:
@@ -384,7 +426,7 @@ async def next_challenge(
             detail="Challenge is not ready to continue",
         )
 
-    challenges = await ordered_challenges(db)
+    challenges = await ordered_challenges(db, active_only=True)
     challenge_ids = [item.id for item in challenges]
     if challenge_id not in challenge_ids:
         await abandon_active_run(db, principal)
@@ -445,7 +487,13 @@ async def finish_challenge(
             detail="Challenge is not ready to finish",
         )
 
-    challenges = await ordered_challenges(db)
+    challenges = await ordered_challenges(db, active_only=True)
+    if challenge_id not in {challenge.id for challenge in challenges}:
+        await abandon_active_run(db, principal)
+        return RedirectResponse(
+            url=request.url_for("challenge_intro"),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
     if not challenges or challenges[-1].id != challenge_id:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -499,7 +547,9 @@ async def challenge_content(
         select(models.Challenge).where(models.Challenge.id == challenge_id)
     )
     challenge = result.scalar_one_or_none()
-    if challenge is None:
+    if challenge is None or (
+        principal["role"] == "user" and not challenge.active
+    ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Challenge not found",

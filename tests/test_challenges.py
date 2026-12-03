@@ -47,11 +47,13 @@ async def add_challenge(
     title: str,
     html_filename: str,
     position: int,
+    active: bool = True,
 ) -> models.Challenge:
     challenge = models.Challenge(
         title=title,
         html_filename=html_filename,
         position=position,
+        active=active,
     )
     db_session.add(challenge)
     await db_session.commit()
@@ -303,7 +305,46 @@ async def test_admin_can_create_update_and_order_randomized_challenges(
     assert update_response.json()["title"] == "Updated first"
     assert "solution" not in update_response.json()
     assert order_response.status_code == 200
+    assert first_response.json()["active"] is False
     assert [item["id"] for item in order_response.json()] == [second_id, first_id]
+
+
+@pytest.mark.anyio
+async def test_admin_can_activate_and_deactivate_challenges(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_auth_headers: dict[str, str],
+):
+    first = await add_challenge(
+        db_session,
+        "First",
+        "caesar_encrypt.html",
+        0,
+    )
+    second = await add_challenge(
+        db_session,
+        "Second",
+        "caesar_decrypt.html",
+        1,
+    )
+
+    response = await client.put(
+        "/api/challenges/activation/change",
+        headers=admin_auth_headers,
+        json={
+            "challenges": [
+                {"challenge_id": first.id, "position": -1, "active": False},
+                {"challenge_id": second.id, "position": 0, "active": True},
+            ]
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    challenges_by_id = {item["id"]: item for item in response.json()}
+    assert challenges_by_id[first.id]["active"] is False
+    assert challenges_by_id[first.id]["position"] == -1
+    assert challenges_by_id[second.id]["active"] is True
+    assert challenges_by_id[second.id]["position"] == 0
 
 
 @pytest.mark.anyio
@@ -329,6 +370,52 @@ async def test_admin_can_create_only_registered_randomized_challenges(
         json={"title": "Unregistered challenge", "html_filename": "static.html"},
     )
     assert unregistered_response.status_code == 422
+
+
+@pytest.mark.anyio
+async def test_learner_challenge_run_uses_only_active_challenges(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    user_auth_headers: dict[str, str],
+):
+    active = await add_challenge(
+        db_session,
+        "Active challenge",
+        "caesar_encrypt.html",
+        0,
+    )
+    await add_challenge(
+        db_session,
+        "Inactive challenge",
+        "caesar_decrypt.html",
+        1,
+        active=False,
+    )
+
+    intro_response = await client.get("/challenge", headers=user_auth_headers)
+    start_response = await client.post(
+        "/challenge/start",
+        headers=user_auth_headers,
+        follow_redirects=False,
+    )
+    account = await get_test_account(db_session)
+    assert account.start_time is not None
+    answer = generate_randomized_challenge(
+        active.html_filename,
+        account.id,
+        account.start_time,
+    ).expected_answers
+    check_response = await client.post(
+        f"/api/challenges/{active.id}/check",
+        headers=user_auth_headers,
+        json={"answers": answer},
+    )
+
+    assert intro_response.status_code == 200
+    assert "Löse 1 Challenges" in intro_response.text
+    assert start_response.headers["location"].endswith(f"/challenge/{active.id}")
+    assert check_response.status_code == 200
+    assert check_response.json() == {"completed": True, "is_last": True}
 
 
 @pytest.mark.anyio
@@ -653,6 +740,97 @@ async def test_victory_leaderboard_shows_top_ten_and_current_neighbors(
     assert "rank_15" in response.text
     assert "rank_11" not in response.text
     assert "rank_12" not in response.text
+
+
+@pytest.mark.anyio
+async def test_challenge_leaderboard_can_switch_between_all_and_current_klasse(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    user_auth_headers: dict[str, str],
+):
+    account = await get_test_account(db_session)
+    account.klasse = "7A"
+    account.record_time = 9_000
+    account.start_time = datetime.now(UTC) - timedelta(seconds=9)
+    account.end_time = datetime.now(UTC)
+    db_session.add_all(
+        [
+            models.Account(
+                username="classmate",
+                password_hash="test-hash",
+                klasse="7A",
+                record_time=8_000,
+            ),
+            models.Account(
+                username="other_class",
+                password_hash="test-hash",
+                klasse="7B",
+                record_time=1_000,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    class_response = await client.get(
+        "/challenge/victory?klasse=7A",
+        headers=user_auth_headers,
+    )
+    all_response = await client.get(
+        "/challenge/victory",
+        headers=user_auth_headers,
+    )
+    other_class_response = await client.get(
+        "/challenge/victory?klasse=7B",
+        headers=user_auth_headers,
+    )
+
+    assert class_response.status_code == 200
+    assert "classmate" in class_response.text
+    assert "test_user" in class_response.text
+    assert "other_class" not in class_response.text
+    assert [
+        int(rank)
+        for rank in re.findall(r'data-rank="(\d+)"', class_response.text)
+    ] == [1, 2]
+    assert all_response.status_code == 200
+    assert "other_class" in all_response.text
+    assert other_class_response.status_code == 403
+
+
+@pytest.mark.anyio
+async def test_admin_can_filter_challenge_leaderboard_by_registered_klasse(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_auth_headers: dict[str, str],
+):
+    db_session.add_all(
+        [
+            models.Account(
+                username="class_7a",
+                password_hash="test-hash",
+                klasse="7A",
+                record_time=8_000,
+            ),
+            models.Account(
+                username="class_7b",
+                password_hash="test-hash",
+                klasse="7B",
+                record_time=7_000,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    response = await client.get(
+        "/challenge/victory?klasse=7B",
+        headers=admin_auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert "class_7b" in response.text
+    assert "class_7a" not in response.text
+    assert 'value="7A"' in response.text
+    assert 'value="7B" selected' in response.text
 
 
 @pytest.mark.anyio

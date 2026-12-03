@@ -1,4 +1,4 @@
-"""Seed the chapter and exercise catalog without creating user accounts."""
+"""Seed the chapter, exercise, and challenge catalogs without user accounts."""
 
 import asyncio
 
@@ -41,30 +41,37 @@ CHALLENGES = (
     {
         "title": "Caesar verschlüsseln",
         "html_filename": "caesar_encrypt.html",
+        "active": True,
     },
     {
         "title": "Caesar entschlüsseln",
         "html_filename": "caesar_decrypt.html",
+        "active": True,
     },
     {
         "title": "Vigenère verschlüsseln",
         "html_filename": "vigenere_encrypt.html",
+        "active": True,
     },
     {
         "title": "Vigenère entschlüsseln",
         "html_filename": "vigenere_decrypt.html",
+        "active": True,
     },
     {
         "title": "RSA-Schlüssel berechnen",
         "html_filename": "rsa_key_generation.html",
+        "active": True,
     },
     {
         "title": "RSA verschlüsseln",
         "html_filename": "rsa_encrypt.html",
+        "active": True,
     },
     {
         "title": "RSA entschlüsseln",
         "html_filename": "rsa_decrypt.html",
+        "active": True,
     },
 )
 
@@ -144,7 +151,7 @@ EXERCISES = (
     },
     {
         "title": "RSA",
-        "html_filename": "RSA.html",
+        "html_filename": "rsa.html",
         "solution": [
             "Zwei Primzahlen",
             "Miras privater Schlüssel",
@@ -218,7 +225,7 @@ EXERCISES = (
 
 
 async def seed_content() -> None:
-    """Synchronize the configured chapter, exercise, and challenge catalog."""
+    """Synchronize configured chapter, exercise, and challenge catalogs."""
     await init_db()
 
     async with AsyncSessionLocal() as session, session.begin():
@@ -401,6 +408,7 @@ async def seed_content() -> None:
             else:
                 challenge.title = challenge_data["title"]
                 challenge.html_filename = challenge_data["html_filename"]
+            challenge.active = challenge_data["active"]
 
     print(
         f"Seeded {len(CHAPTERS)} chapters, {len(EXERCISES)} exercises, "

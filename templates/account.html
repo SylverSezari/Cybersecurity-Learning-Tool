@@ -198,8 +198,8 @@
 				<div class="challenge-order-panel">
 					<header class="exercise-section-heading">
 						<div>
-							<p class="section-kicker">Zeit-Challenge</p>
-							<h2 id="challenges-heading">Challenge-Reihenfolge</h2>
+						<p class="section-kicker">Challenge-Katalog</p>
+						<h2 id="challenges-heading">Challenges</h2>
 						</div>
 						<p class="account-status" id="challengeStatus" role="status" aria-live="polite"></p>
 					</header>
@@ -211,12 +211,29 @@
 						oder <code>vigenere_decrypt.html</code>. Antworten werden pro Lauf
 						generiert und nicht gespeichert.
 					</p>
-					<ol class="chapter-list" id="challengeOrderList" aria-label="Challenge-Reihenfolge"></ol>
-					<p class="list-empty" id="challengeOrderEmpty" hidden>Erstelle zuerst eine Challenge.</p>
+					<div class="chapter-lists">
+						<section class="chapter-list-section" aria-labelledby="active-challenges-heading">
+							<div class="list-heading">
+								<h3 id="active-challenges-heading">Aktive Challenges</h3>
+								<span class="item-count" id="activeChallengeCount">0 aktiv</span>
+							</div>
+							<ol class="chapter-list" id="activeChallenges" aria-label="Aktive Challenges"></ol>
+							<p class="list-empty" id="activeChallengesEmpty" hidden>Keine aktiven Challenges.</p>
+						</section>
+
+						<section class="chapter-list-section inactive-section" aria-labelledby="inactive-challenges-heading">
+							<div class="list-heading">
+								<h3 id="inactive-challenges-heading">Inaktive Challenges</h3>
+								<span class="item-count" id="inactiveChallengeCount">0 inaktiv</span>
+							</div>
+							<ol class="chapter-list" id="inactiveChallenges" aria-label="Inaktive Challenges"></ol>
+							<p class="list-empty" id="inactiveChallengesEmpty" hidden>Keine inaktiven Challenges.</p>
+						</section>
+					</div>
 					<div class="exercise-order-save">
-						<p id="challengeOrderHint">Änderungen an der Reihenfolge sind noch nicht gespeichert.</p>
-						<button class="action-button save-button" id="saveChallengeOrder" type="button" disabled>
-							Reihenfolge speichern
+						<p id="challengeOrderHint">Änderungen an Reihenfolge und Sichtbarkeit sind noch nicht gespeichert.</p>
+						<button class="action-button save-button" id="saveChallengeChanges" type="button" disabled>
+							Änderungen speichern
 						</button>
 					</div>
 				</div>

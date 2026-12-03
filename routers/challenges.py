@@ -17,6 +17,7 @@ from randomized_challenges import (
     is_randomized_challenge,
 )
 from schemas import (
+    ChallengeActivationChange,
     ChallengeCheckRequest,
     ChallengeCheckResponse,
     ChallengeCreate,
@@ -107,13 +108,11 @@ async def create_challenge(
             detail="Challenge with this filename already exists",
         )
 
-    highest_position = await db.scalar(
-        select(func.max(models.Challenge.position))
-    )
     challenge = models.Challenge(
         title=challenge_data.title,
         html_filename=challenge_data.html_filename,
-        position=(highest_position if highest_position is not None else -1) + 1,
+        position=-1,
+        active=False,
     )
     db.add(challenge)
     await db.commit()
@@ -140,10 +139,65 @@ async def reorder_challenges(
             detail="Include each challenge exactly once",
         )
 
-    for position, challenge_id in enumerate(order.challenge_ids):
-        challenge_by_id[challenge_id].position = position
+    active_position = 0
+    for challenge_id in order.challenge_ids:
+        challenge = challenge_by_id[challenge_id]
+        if challenge.active:
+            challenge.position = active_position
+            active_position += 1
+        else:
+            challenge.position = -1
     await db.commit()
     return [challenge_by_id[challenge_id] for challenge_id in order.challenge_ids]
+
+
+@router.put(
+    "/activation/change",
+    response_model=list[ChallengeResponse],
+)
+async def change_challenges_active(
+    challenges_updated: ChallengeActivationChange,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    principal: Annotated[Principal, Depends(get_current_principal)],
+):
+    """Validate and save the complete active/inactive challenge ordering."""
+    require_admin(principal)
+    challenges = await ordered_challenges(db)
+    updates_by_id = {
+        challenge_update.challenge_id: challenge_update
+        for challenge_update in challenges_updated.challenges
+    }
+    database_ids = {challenge.id for challenge in challenges}
+    submitted_ids = [
+        challenge.challenge_id for challenge in challenges_updated.challenges
+    ]
+    active_positions = [
+        challenge.position
+        for challenge in challenges_updated.challenges
+        if challenge.active and challenge.position != -1
+    ]
+
+    if len(active_positions) != len(set(active_positions)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Assigned challenge positions must be unique",
+        )
+    if (
+        len(submitted_ids) != len(set(submitted_ids))
+        or set(submitted_ids) != database_ids
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Include each existing challenge exactly once",
+        )
+
+    for challenge in challenges:
+        challenge_update = updates_by_id[challenge.id]
+        challenge.position = challenge_update.position if challenge_update.active else -1
+        challenge.active = challenge_update.active
+
+    await db.commit()
+    return challenges
 
 
 @router.put("/update/{challenge_id}", response_model=ChallengeResponse)
@@ -267,12 +321,14 @@ async def check_challenge_answer(
                 detail="Challenge is not current",
             )
 
-    challenges = await ordered_challenges(db)
+    challenges = await ordered_challenges(db, active_only=not is_admin)
     current_index = next(
         (index for index, item in enumerate(challenges) if item.id == challenge_id),
         None,
     )
     if current_index is None:
+        if account is not None:
+            await abandon_active_run(db, principal)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Challenge not found",

@@ -135,3 +135,4 @@ class Challenge(Base):
     html_filename: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     # Positions define the order learners must follow.
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=-1)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

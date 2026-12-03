@@ -28,13 +28,13 @@ def format_time(milliseconds: int | None) -> str:
     return f"{minutes:02d}:{seconds:02d}.{fraction:03d}"
 
 
-def _ranked_accounts():
+def _ranked_accounts(klasse: str | None = None):
     ordering = (
         models.Account.record_time,
         func.lower(models.Account.username),
         models.Account.id,
     )
-    return (
+    query = (
         select(
             models.Account.id.label("account_id"),
             models.Account.username.label("username"),
@@ -42,8 +42,21 @@ def _ranked_accounts():
             func.row_number().over(order_by=ordering).label("rank"),
         )
         .where(models.Account.record_time.is_not(None))
-        .cte("ranked_accounts")
     )
+    if klasse is not None:
+        query = query.where(models.Account.klasse == klasse)
+    return query.cte("ranked_accounts")
+
+
+async def registered_klassen(db: AsyncSession) -> list[str]:
+    """Return distinct learner classes in a stable order for admin filters."""
+    result = await db.execute(
+        select(models.Account.klasse)
+        .distinct()
+        .where(models.Account.klasse != "")
+        .order_by(models.Account.klasse)
+    )
+    return list(result.scalars().all())
 
 
 def _entry(
@@ -65,9 +78,10 @@ def _entry(
 async def home_leaderboard(
     db: AsyncSession,
     current_account_id: int | None,
+    klasse: str | None = None,
 ) -> list[LeaderboardEntry]:
     """Show the top five and include the current learner when ranked lower."""
-    ranked = _ranked_accounts()
+    ranked = _ranked_accounts(klasse)
     criteria = [ranked.c.rank <= 5]
     if current_account_id is not None:
         criteria.append(ranked.c.account_id == current_account_id)
@@ -91,9 +105,10 @@ async def home_leaderboard(
 async def challenge_end_leaderboard(
     db: AsyncSession,
     current_account_id: int | None,
+    klasse: str | None = None,
 ) -> list[LeaderboardEntry]:
     """Show the top ten and, when ranked, the current learner and adjacent ranks."""
-    ranked = _ranked_accounts()
+    ranked = _ranked_accounts(klasse)
     criteria = [ranked.c.rank <= 10]
     if current_account_id is not None:
         current_rank = (

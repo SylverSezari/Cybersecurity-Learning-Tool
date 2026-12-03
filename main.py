@@ -20,7 +20,7 @@ import models
 from config import settings
 from database import engine, get_db, init_db
 from exercise_progress import get_exercise_progress
-from leaderboard import home_leaderboard
+from leaderboard import home_leaderboard, registered_klassen
 from routers import accounts, challenges, chapters, exercises
 from routers import progress as progress_router
 from security import (
@@ -129,10 +129,10 @@ def _resolve_exercise_file(relative_path: str) -> Path | None:
 async def _ensure_existing_user_account(
     db: AsyncSession,
     principal: Principal,
-) -> None:
+) -> models.Account | None:
     # Reject user tokens whose account was deleted after the token was issued.
     if principal["role"] != "user":
-        return
+        return None
 
     account_id = principal["account_id"]
     if account_id is None:
@@ -142,13 +142,15 @@ async def _ensure_existing_user_account(
         )
 
     result = await db.execute(
-        select(models.Account.id).where(models.Account.id == account_id)
+        select(models.Account).where(models.Account.id == account_id)
     )
-    if result.scalar_one_or_none() is None:
+    account = result.scalar_one_or_none()
+    if account is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Account no longer exists",
         )
+    return account
 
 
 app.include_router(chapters.router, prefix="/api/chapters", tags=["chapters"])
@@ -158,6 +160,26 @@ app.include_router(challenges.router, prefix="/api/challenges", tags=["challenge
 app.include_router(accounts.router, prefix="/api/accounts", tags=["accounts"])
 app.include_router(progress_router.router, prefix="/api/progress", tags=["progress"])
 app.include_router(challenge_pages.router)
+
+
+## Security Headers Middleware
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+
+    response.headers["X-Content-Type-Options"] = "nosniff"
+
+    if "Referrer-Policy" not in response.headers:
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+
+    if request.url.hostname not in ("localhost", "127.0.0.1"):
+        response.headers["Strict-Transport-Security"] = (
+            "max-age=63072000; includeSubDomains"
+        )
+
+    return response
 
 
 ## Health Check Endpoint
@@ -182,6 +204,7 @@ async def home(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_db)],
     principal: Annotated[Principal | None, Depends(get_optional_page_principal)],
+    klasse: str | None = None,
 ):
     # Render active chapters with the current learner's completion state.
     if principal is None:
@@ -194,7 +217,7 @@ async def home(
             status_code=status.HTTP_303_SEE_OTHER,
         )
     try:
-        await _ensure_existing_user_account(db, principal)
+        account = await _ensure_existing_user_account(db, principal)
     except HTTPException as error:
         if error.status_code != status.HTTP_401_UNAUTHORIZED:
             raise
@@ -225,7 +248,32 @@ async def home(
         )
         completed_ids = set(completion_result.scalars().all())
 
-    leaderboard = await home_leaderboard(db, account_id)
+    is_admin = principal["role"] == "admin"
+    if is_admin:
+        leaderboard_klassen = await registered_klassen(db)
+    elif account is not None:
+        leaderboard_klassen = [account.klasse]
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account required",
+        )
+    selected_klasse = klasse or None
+    if selected_klasse is not None and selected_klasse not in leaderboard_klassen:
+        raise HTTPException(
+            status_code=(
+                status.HTTP_400_BAD_REQUEST
+                if is_admin
+                else status.HTTP_403_FORBIDDEN
+            ),
+            detail="Invalid leaderboard class",
+        )
+
+    leaderboard = await home_leaderboard(
+        db,
+        account_id,
+        klasse=selected_klasse,
+    )
     return templates.TemplateResponse(
         request,
         "home.html",
@@ -234,7 +282,9 @@ async def home(
             "completed_exercise_ids": completed_ids,
             "leaderboard": leaderboard,
             "can_run_challenges": principal["role"] in {"admin", "user"},
-            "is_admin": principal["role"] == "admin",
+            "is_admin": is_admin,
+            "leaderboard_klassen": leaderboard_klassen,
+            "leaderboard_klasse": selected_klasse or "",
         },
     )
 

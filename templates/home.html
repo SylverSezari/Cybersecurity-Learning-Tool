@@ -46,6 +46,17 @@
 
 		<section class="home-leaderboard" aria-labelledby="home-leaderboard-title">
 		<h2 class="home-progress-title" id="home-leaderboard-title">Bestenliste</h2>
+			<form class="leaderboard-filter" method="get">
+				<select id="homeLeaderboardKlasse" name="klasse">
+					<option value="" {% if not leaderboard_klasse %}selected{% endif %}>Alle Klassen</option>
+					{% for klasse in leaderboard_klassen %}
+					<option value="{{ klasse }}" {% if leaderboard_klasse == klasse %}selected{% endif %}>
+						{% if is_admin %}{{ klasse }}{% else %}Nur meine Klasse ({{ klasse }}){% endif %}
+					</option>
+					{% endfor %}
+				</select>
+				<button class="action-button secondary-action" type="submit">Anzeigen</button>
+			</form>
 		{% if leaderboard %}
 		<table class="leaderboard-table">
 			<thead>

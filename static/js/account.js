@@ -18,19 +18,18 @@ const deleteAccountSelect = document.getElementById("deleteAccountSelect");
 const deleteAccountsByKlasseSelect = document.getElementById("deleteAccountsByKlasseSelect");
 const updateChallengeSelect = document.getElementById("updateChallengeSelect");
 const deleteChallengeSelect = document.getElementById("deleteChallengeSelect");
-const challengeOrderList = document.getElementById("challengeOrderList");
-const saveChallengeOrder = document.getElementById("saveChallengeOrder");
+const activeChallengeList = document.getElementById("activeChallenges");
+const inactiveChallengeList = document.getElementById("inactiveChallenges");
+const saveChallengeChanges = document.getElementById("saveChallengeChanges");
 const challengeOrderHint = document.getElementById("challengeOrderHint");
 let chapters = [];
 let exercises = [];
 let challenges = [];
-// Keep the saved server order separate from the admin's unsaved draft.
-let savedChallengeOrder = [];
-let draftChallengeOrder = [];
 let savedExerciseOrders = new Map();
 let exerciseOrderDrafts = new Map();
 let accounts = [];
 let savedOrder = "[]";
+let savedChallengeOrder = "[]";
 const apiErrorMessages = new Map([
 	["Invalid account", "Ungültiges Benutzerkonto."],
 	["Account no longer exists", "Dieses Benutzerkonto existiert nicht mehr."],
@@ -637,64 +636,114 @@ async function loadAccounts() {
 	setStatus(`${accounts.length} Benutzerkonten geladen`);
 }
 
-function challengeOrderChanged() {
-	// The save button is enabled only while the local ordering differs from the server.
-	const dirty = JSON.stringify(draftChallengeOrder) !== JSON.stringify(savedChallengeOrder);
-	saveChallengeOrder.disabled = !dirty;
+function challengeOrder() {
+	return JSON.stringify(challenges.map(({ id, active, position }) => ({ id, active, position })));
+}
+
+function updateChallengeDirtyState() {
+	const dirty = challengeOrder() !== savedChallengeOrder;
+	saveChallengeChanges.disabled = !dirty;
 	challengeOrderHint.textContent = dirty
-		? "Reihenfolge geändert. Speichere, um die Änderungen zu übernehmen."
-		: "Änderungen an der Reihenfolge sind noch nicht gespeichert.";
+		? "Reihenfolge oder Sichtbarkeit geändert. Speichere, um die Änderungen zu übernehmen."
+		: "Änderungen an Reihenfolge und Sichtbarkeit sind noch nicht gespeichert.";
+}
+
+function sortedChallenges() {
+	return [...challenges].sort((first, second) => {
+		if (first.active !== second.active) return first.active ? -1 : 1;
+		if (first.active) return first.position - second.position || first.id - second.id;
+		return first.id - second.id;
+	});
+}
+
+function reorderChallengeDraft() {
+	const activeIds = [...activeChallengeList.children].map((row) => Number(row.dataset.challengeId));
+	const inactiveIds = [...inactiveChallengeList.children].map((row) => Number(row.dataset.challengeId));
+	const byId = new Map(challenges.map((challenge) => [challenge.id, challenge]));
+	challenges = [
+		...activeIds.map((id, position) => ({ ...byId.get(id), active: true, position })),
+		...inactiveIds.map((id) => ({ ...byId.get(id), active: false, position: -1 })),
+	];
+	updateChallengeDirtyState();
+}
+
+function moveChallengeRow(row, offset) {
+	const list = row.parentElement;
+	const target = list.children[[...list.children].indexOf(row) + offset];
+	if (!target) return;
+	if (offset < 0) list.insertBefore(row, target);
+	else list.insertBefore(target, row);
+	reorderChallengeDraft();
+	row.querySelector("button")?.focus();
+}
+
+function makeChallengeRow(challenge, list) {
+	const row = document.createElement("li");
+	row.className = "chapter-row";
+	row.draggable = challenge.active;
+	row.dataset.challengeId = challenge.id;
+	row.innerHTML = `
+		<div>
+			<span class="chapter-row-title"></span>
+			<span class="catalog-metadata"></span>
+		</div>
+		<label class="chapter-toggle">
+			<input type="checkbox" aria-label="Challenge aktivieren" ${challenge.active ? "checked" : ""} />
+			<span>Aktiv</span>
+		</label>
+		<div class="chapter-order-controls">
+			<button class="move-button" type="button" aria-label="Challenge nach oben verschieben" title="Nach oben">&#8593;</button>
+			<button class="move-button" type="button" aria-label="Challenge nach unten verschieben" title="Nach unten">&#8595;</button>
+			<span class="drag-grip" aria-hidden="true">&#8942;</span>
+		</div>`;
+	row.querySelector(".chapter-row-title").textContent = challenge.title;
+	row.querySelector(".catalog-metadata").textContent = challenge.html_filename;
+	row.querySelector("input").addEventListener("change", (event) => {
+		challenge.active = event.target.checked;
+		renderChallengeOrder();
+		reorderChallengeDraft();
+	});
+	const [moveUp, moveDown] = row.querySelectorAll(".move-button");
+	moveUp.disabled = !challenge.active;
+	moveDown.disabled = !challenge.active;
+	moveUp.addEventListener("click", () => moveChallengeRow(row, -1));
+	moveDown.addEventListener("click", () => moveChallengeRow(row, 1));
+	row.addEventListener("dragstart", (event) => {
+		row.classList.add("is-dragging");
+		event.dataTransfer.setData("text/plain", String(challenge.id));
+		event.dataTransfer.effectAllowed = "move";
+	});
+	row.addEventListener("dragend", () => row.classList.remove("is-dragging"));
+	row.addEventListener("dragover", (event) => {
+		event.preventDefault();
+		event.dataTransfer.dropEffect = "move";
+	});
+	row.addEventListener("drop", (event) => {
+		event.preventDefault();
+		const draggedId = Number(event.dataTransfer.getData("text/plain"));
+		const draggedRow = document.querySelector(`[data-challenge-id="${draggedId}"]`);
+		if (!draggedRow || draggedRow === row || draggedRow.parentElement !== list) return;
+		const bounds = row.getBoundingClientRect();
+		const insertAfter = event.clientY > bounds.top + bounds.height / 2;
+		list.insertBefore(draggedRow, insertAfter ? row.nextSibling : row);
+		reorderChallengeDraft();
+	});
+	return row;
 }
 
 function renderChallengeOrder() {
-	// Rebuild the list from IDs so moving items never changes challenge definitions.
-	const byId = new Map(challenges.map((challenge) => [challenge.id, challenge]));
-	challengeOrderList.replaceChildren();
-	draftChallengeOrder.forEach((challengeId, index) => {
-		const challenge = byId.get(challengeId);
-		if (!challenge) return;
-		const row = document.createElement("li");
-		row.className = "chapter-row";
-		const title = document.createElement("span");
-		title.className = "chapter-row-title";
-		title.textContent = challenge.title;
-		const filename = document.createElement("span");
-		filename.className = "catalog-metadata";
-		filename.textContent = challenge.html_filename;
-		const details = document.createElement("div");
-		details.append(title, filename);
-		const controls = document.createElement("div");
-		controls.className = "challenge-order-controls";
-		const moveUp = document.createElement("button");
-		moveUp.className = "move-button";
-		moveUp.type = "button";
-		moveUp.textContent = "↑";
-		moveUp.setAttribute("aria-label", `${challenge.title} nach oben verschieben`);
-		moveUp.disabled = index === 0;
-		const moveDown = document.createElement("button");
-		moveDown.className = "move-button";
-		moveDown.type = "button";
-		moveDown.textContent = "↓";
-		moveDown.setAttribute("aria-label", `${challenge.title} nach unten verschieben`);
-		moveDown.disabled = index === draftChallengeOrder.length - 1;
-		moveUp.addEventListener("click", () => moveChallenge(index, -1));
-		moveDown.addEventListener("click", () => moveChallenge(index, 1));
-		controls.append(moveUp, moveDown);
-		row.append(details, controls);
-		challengeOrderList.append(row);
-	});
-	document.getElementById("challengeOrderEmpty").hidden = challenges.length > 0;
-	challengeOrderChanged();
-}
-
-function moveChallenge(index, offset) {
-	// Swap adjacent IDs and re-render so keyboard focus follows the moved row.
-	const targetIndex = index + offset;
-	if (targetIndex < 0 || targetIndex >= draftChallengeOrder.length) return;
-	[draftChallengeOrder[index], draftChallengeOrder[targetIndex]] =
-		[draftChallengeOrder[targetIndex], draftChallengeOrder[index]];
-	renderChallengeOrder();
-	challengeOrderList.children[targetIndex]?.querySelector(".move-button")?.focus();
+	activeChallengeList.replaceChildren();
+	inactiveChallengeList.replaceChildren();
+	const ordered = sortedChallenges();
+	const active = ordered.filter((challenge) => challenge.active);
+	const inactive = ordered.filter((challenge) => !challenge.active);
+	active.forEach((challenge) => activeChallengeList.append(makeChallengeRow(challenge, activeChallengeList)));
+	inactive.forEach((challenge) => inactiveChallengeList.append(makeChallengeRow(challenge, inactiveChallengeList)));
+	document.getElementById("activeChallengeCount").textContent = `Aktiv: ${active.length}`;
+	document.getElementById("inactiveChallengeCount").textContent = `Inaktiv: ${inactive.length}`;
+	document.getElementById("activeChallengesEmpty").hidden = active.length > 0;
+	document.getElementById("inactiveChallengesEmpty").hidden = inactive.length > 0;
+	updateChallengeDirtyState();
 }
 
 function updateChallengeOptions() {
@@ -727,10 +776,8 @@ function fillChallengeUpdateForm() {
 
 async function loadChallenges() {
 	challenges = await apiRequest("/api/challenges");
-	challenges.sort((first, second) => first.position - second.position || first.id - second.id);
-	// A reload discards any stale draft and starts from the persisted server order.
-	savedChallengeOrder = challenges.map((challenge) => challenge.id);
-	draftChallengeOrder = [...savedChallengeOrder];
+	challenges = sortedChallenges();
+	savedChallengeOrder = challengeOrder();
 	renderChallengeOrder();
 	updateChallengeOptions();
 	setStatus(`${challenges.length} Challenges geladen`);
@@ -820,7 +867,7 @@ document.getElementById("addChallengeForm").addEventListener("submit", async (ev
 		});
 		event.target.reset();
 		await loadChallenges();
-		setStatus("Challenge hinzugefügt");
+		setStatus("Challenge hinzugefügt und deaktiviert");
 	} catch (error) {
 		showError(error);
 	}
@@ -860,15 +907,23 @@ document.getElementById("deleteChallengeForm").addEventListener("submit", async 
 	}
 });
 
-// Send the complete draft because the API validates the order as a full permutation.
-saveChallengeOrder.addEventListener("click", async () => {
+// Save every challenge so visibility and ordering are validated as one snapshot.
+saveChallengeChanges.addEventListener("click", async () => {
+	reorderChallengeDraft();
+	const active = [...activeChallengeList.children].map((row) => Number(row.dataset.challengeId));
+	const inactive = [...inactiveChallengeList.children].map((row) => Number(row.dataset.challengeId));
 	try {
-		await apiRequest("/api/challenges/order", {
+		await apiRequest("/api/challenges/activation/change", {
 			method: "PUT",
-			body: JSON.stringify({ challenge_ids: draftChallengeOrder }),
+			body: JSON.stringify({
+				challenges: [
+					...active.map((challenge_id, position) => ({ challenge_id, position, active: true })),
+					...inactive.map((challenge_id) => ({ challenge_id, position: -1, active: false })),
+				],
+			}),
 		});
 		await loadChallenges();
-		setStatus("Challenge-Reihenfolge gespeichert");
+		setStatus("Challengeänderungen gespeichert");
 	} catch (error) {
 		showError(error);
 	}
@@ -1078,7 +1133,7 @@ saveButton.addEventListener("click", async () => {
 });
 
 window.addEventListener("beforeunload", (event) => {
-	if (chapterOrder() !== savedOrder) {
+	if (chapterOrder() !== savedOrder || challengeOrder() !== savedChallengeOrder) {
 		event.preventDefault();
 		event.returnValue = "";
 	}

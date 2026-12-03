@@ -79,6 +79,7 @@ async def test_seed_content_matches_catalog_and_removes_empty_retired_chapter(
             for challenge_data in seed_database.CHALLENGES:
                 challenge = challenges[challenge_data["html_filename"]]
                 assert challenge.title == challenge_data["title"]
+                assert challenge.active == challenge_data["active"]
                 assert not hasattr(challenge, "solution")
             assert "legacy.html" not in challenges
             result = await session.execute(

@@ -133,6 +133,7 @@ class ChallengeResponse(BaseModel):
     title: str = Field(min_length=1, max_length=100)
     html_filename: str = Field(min_length=1, max_length=100)
     position: int
+    active: bool
 
 
 class ChallengeCreate(BaseModel):
@@ -143,6 +144,16 @@ class ChallengeCreate(BaseModel):
 class ChallengeOrder(BaseModel):
     # The API accepts a full permutation, not a partial move operation.
     challenge_ids: list[int]
+
+
+class ChallengeActivation(BaseModel):
+    challenge_id: int
+    position: int
+    active: bool
+
+
+class ChallengeActivationChange(BaseModel):
+    challenges: list[ChallengeActivation]
 
 
 class ChallengeUpdate(BaseModel):

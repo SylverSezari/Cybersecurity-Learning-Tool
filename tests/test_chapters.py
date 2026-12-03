@@ -208,6 +208,92 @@ async def test_home_leaderboard_omits_current_account_without_record(
 
 
 @pytest.mark.anyio
+async def test_home_leaderboard_can_switch_between_all_and_current_klasse(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    user_auth_headers: dict[str, str],
+):
+    current_account = (
+        await db_session.execute(
+            select(models.Account).where(models.Account.username == "test_user")
+        )
+    ).scalar_one()
+    current_account.klasse = "7A"
+    current_account.record_time = 9_000
+    db_session.add_all(
+        [
+            models.Account(
+                username="classmate",
+                password_hash="test-hash",
+                klasse="7A",
+                record_time=8_000,
+            ),
+            models.Account(
+                username="other_class",
+                password_hash="test-hash",
+                klasse="7B",
+                record_time=1_000,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    class_response = await client.get(
+        "/?klasse=7A",
+        headers=user_auth_headers,
+    )
+    all_response = await client.get("/", headers=user_auth_headers)
+    other_class_response = await client.get(
+        "/?klasse=7B",
+        headers=user_auth_headers,
+    )
+
+    assert class_response.status_code == 200
+    assert "classmate" in class_response.text
+    assert "test_user" in class_response.text
+    assert "other_class" not in class_response.text
+    assert all_response.status_code == 200
+    assert "other_class" in all_response.text
+    assert other_class_response.status_code == 403
+
+
+@pytest.mark.anyio
+async def test_admin_can_filter_home_leaderboard_by_registered_klasse(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_auth_headers: dict[str, str],
+):
+    db_session.add_all(
+        [
+            models.Account(
+                username="class_7a",
+                password_hash="test-hash",
+                klasse="7A",
+                record_time=8_000,
+            ),
+            models.Account(
+                username="class_7b",
+                password_hash="test-hash",
+                klasse="7B",
+                record_time=7_000,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    response = await client.get(
+        "/?klasse=7B",
+        headers=admin_auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert "class_7b" in response.text
+    assert "class_7a" not in response.text
+    assert 'value="7A"' in response.text
+    assert 'value="7B" selected' in response.text
+
+
+@pytest.mark.anyio
 async def test_chapter_start_redirects_to_first_exercise(
     client: AsyncClient,
     db_session: AsyncSession,

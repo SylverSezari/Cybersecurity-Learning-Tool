@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import inspect, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 import database
@@ -32,6 +32,44 @@ async def test_init_db_creates_current_schema_for_empty_database(tmp_path, monke
             "exercise_completions",
             "exercises",
         }
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_init_db_migrates_existing_challenges_as_active(tmp_path, monkeypatch):
+    engine = create_async_engine(
+        f"sqlite+aiosqlite:///{tmp_path / 'legacy-challenges.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    monkeypatch.setattr(database, "engine", engine)
+
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "CREATE TABLE challenges ("
+                    "id INTEGER PRIMARY KEY, "
+                    "title VARCHAR(100) NOT NULL, "
+                    "html_filename VARCHAR(100) NOT NULL, "
+                    "position INTEGER NOT NULL)"
+                )
+            )
+            await connection.execute(
+                text(
+                    "INSERT INTO challenges (id, title, html_filename, position) "
+                    "VALUES (1, 'Existing challenge', 'caesar_encrypt.html', 0)"
+                )
+            )
+
+        await database.init_db()
+        async with AsyncSession(engine) as session:
+            challenge = await session.scalar(
+                select(models.Challenge).where(models.Challenge.id == 1)
+            )
+
+        assert challenge is not None
+        assert challenge.active is True
     finally:
         await engine.dispose()
 

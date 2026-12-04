@@ -13,7 +13,7 @@ async def add_exercise(
     title: str,
     html_filename: str,
     solution: list[str | int | float | bool] | None = None,
-    chapter_id: int = -1,
+    chapter_id: int | None = None,
     position: int | None = None,
 ) -> models.Exercise:
     # Persist an exercise with the values needed by an individual route test.
@@ -191,7 +191,7 @@ async def test_create_exercise_sets_unassigned_defaults_for_admin(
     assert response.json()["html_filename"] == "new.html"
     assert response.json()["requires_previous"] is True
     assert response.json()["solution"] == [42]
-    assert response.json()["chapter_id"] == -1
+    assert response.json()["chapter_id"] is None
 
 
 @pytest.mark.anyio
@@ -314,7 +314,7 @@ async def test_assign_exercise_can_unassign_from_chapter(
     db_session: AsyncSession,
     admin_auth_headers: dict[str, str],
 ):
-    # The -1 chapter sentinel lets an admin unassign an exercise.
+    # The API's -1 marker unassigns an exercise while the database stores NULL.
     chapter = models.Chapter(
         title="Previously assigned chapter", position=0, active=True
     )
@@ -335,8 +335,9 @@ async def test_assign_exercise_can_unassign_from_chapter(
     )
 
     assert response.status_code == 200
-    assert response.json()["chapter_id"] == -1
+    assert response.json()["chapter_id"] is None
     assert response.json()["position"] == -1
+    assert exercise.chapter_id is None
 
 
 @pytest.mark.anyio
@@ -374,7 +375,7 @@ async def test_assign_exercise_can_unassign_multiple_exercises(
             headers=admin_auth_headers,
         )
         assert response.status_code == 200, response.text
-        assert response.json()["chapter_id"] == -1
+        assert response.json()["chapter_id"] is None
         positions.append(response.json()["position"])
 
     assert positions == [-1, -2]

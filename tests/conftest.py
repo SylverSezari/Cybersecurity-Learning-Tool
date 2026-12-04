@@ -18,6 +18,7 @@ os.environ["ADMIN_PASSWORD"] = "test_password"
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -42,6 +43,13 @@ def test_engine():
         os.environ["DATABASE_URL"],
         poolclass=NullPool,
     )
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def enable_foreign_keys(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON;")
+        cursor.close()
+
     return engine
 
 

@@ -115,7 +115,7 @@ async def create_exercise(
         html_filename=exercise.html_filename,
         solution=exercise.solution,
         requires_previous=exercise.requires_previous,
-        chapter_id=-1,
+        chapter_id=None,
     )
 
     db.add(new_exercise)
@@ -152,7 +152,8 @@ async def assign_exercise(
     if assignment.chapter_id == -1:
         result = await db.execute(
             select(models.Exercise.position).where(
-                models.Exercise.chapter_id == -1,
+                (models.Exercise.chapter_id.is_(None))
+                | (models.Exercise.chapter_id == -1),
                 models.Exercise.id != exercise_id,
             )
         )
@@ -188,7 +189,9 @@ async def assign_exercise(
             )
 
     # assign the new values
-    exercise.chapter_id = assignment.chapter_id
+    exercise.chapter_id = (
+        None if assignment.chapter_id == -1 else assignment.chapter_id
+    )
     exercise.position = position
 
     await db.commit()

@@ -239,6 +239,16 @@
 				</div>
 
 				<aside class="exercise-tools" aria-label="Challenge-Aktionen">
+					<form class="chapter-tool-form" id="resetChallengeLeaderboardForm">
+						<h3>Challenge-Bestenliste zurücksetzen</h3>
+						<label for="resetLeaderboardKlasse">Bereich</label>
+						<select id="resetLeaderboardKlasse">
+							<option value="">Alle Klassen</option>
+						</select>
+						<p class="form-hint">Setzt die gespeicherten Bestzeiten der Auswahl zurück.</p>
+						<button class="action-button danger-action" type="submit">Bestzeiten zurücksetzen</button>
+					</form>
+
 					<form class="chapter-tool-form" id="addChallengeForm">
 						<h3>Challenge hinzufügen</h3>
 						<label for="newChallengeTitle">Titel</label>
@@ -343,5 +353,5 @@
 {% block page_class %} account-page-content{% endblock page_class %}
 
 {% block scripts %}
-<script src="{{ url_for('static', path='js/account.js') }}?v=2"></script>
+<script src="{{ url_for('static', path='js/account.js') }}?v=4"></script>
 {% endblock scripts %}

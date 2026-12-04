@@ -364,6 +364,114 @@ async def test_import_accounts_csv_rejects_missing_required_columns(
     assert accounts_response.json() == []
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("filename", "contents", "expected_status", "expected_detail"),
+    [
+        (
+            "students.txt",
+            b"Name;Vorname;Klasse\nMuster;Anna;2A\n",
+            422,
+            "Bitte eine CSV-Datei auswählen.",
+        ),
+        (
+            "students.csv",
+            b"\xff",
+            422,
+            "Die CSV-Datei muss UTF-8-kodiert sein.",
+        ),
+        (
+            "students.csv",
+            b"Name;Vorname;Klasse\nMuster;Anna\n",
+            422,
+            "CSV-Zeile 2: Name, Vorname und Klasse dürfen nicht leer sein.",
+        ),
+        (
+            "students.csv",
+            b"Name;Vorname;Klasse\nMuster;Anna;2A;extra\n",
+            422,
+            "CSV-Zeile 2: Unerwartet viele Spalten.",
+        ),
+        (
+            "students.csv",
+            b"Name;Vorname;Klasse\n;;\n",
+            422,
+            "Die CSV-Datei enthält keine Schülerkonten.",
+        ),
+    ],
+)
+async def test_import_accounts_csv_rejects_invalid_files_without_writes(
+    client: AsyncClient,
+    admin_auth_headers: dict[str, str],
+    filename: str,
+    contents: bytes,
+    expected_status: int,
+    expected_detail: str,
+):
+    response = await client.post(
+        "/api/accounts/import-csv",
+        files={"file": (filename, contents, "text/csv")},
+        headers=admin_auth_headers,
+    )
+    accounts_response = await client.get(
+        "/api/accounts", headers=admin_auth_headers
+    )
+
+    assert response.status_code == expected_status
+    assert response.json()["detail"] == expected_detail
+    assert accounts_response.json() == []
+
+
+@pytest.mark.anyio
+async def test_import_accounts_csv_enforces_two_megabyte_limit(
+    client: AsyncClient,
+    admin_auth_headers: dict[str, str],
+):
+    response = await client.post(
+        "/api/accounts/import-csv",
+        files={
+            "file": (
+                "oversized.csv",
+                b"x" * 2_000_001,
+                "text/csv",
+            )
+        },
+        headers=admin_auth_headers,
+    )
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Die CSV-Datei darf höchstens 2 MB groß sein."
+
+
+@pytest.mark.anyio
+async def test_import_accounts_csv_uses_numeric_suffix_after_name_collisions(
+    client: AsyncClient,
+    admin_auth_headers: dict[str, str],
+    test_account_factory: Callable[[str], Awaitable[dict]],
+):
+    for username in ("alee", "anlee", "annlee", "annalee", "annalee2"):
+        await test_account_factory(username)
+
+    response = await client.post(
+        "/api/accounts/import-csv",
+        files={
+            "file": (
+                "students.csv",
+                "Name;Vorname;Klasse\nLee;Anna;2A\nLee;Anna;2A\n",
+                "text/csv",
+            )
+        },
+        headers=admin_auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.headers["x-imported-count"] == "2"
+    assert [line.split(";")[0] for line in response.text.splitlines()[1:]] == [
+        "annalee3",
+        "annalee4",
+    ]
+
+
 def test_generate_password_mixes_german_and_english_words(monkeypatch):
     monkeypatch.setattr(account_helpers.secrets, "choice", lambda values: values[-1])
 

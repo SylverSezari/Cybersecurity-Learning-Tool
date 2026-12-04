@@ -16,6 +16,7 @@ const challengeStatus = document.getElementById("challengeStatus");
 const updateAccountSelect = document.getElementById("updateAccountSelect");
 const deleteAccountSelect = document.getElementById("deleteAccountSelect");
 const deleteAccountsByKlasseSelect = document.getElementById("deleteAccountsByKlasseSelect");
+const resetLeaderboardKlasseSelect = document.getElementById("resetLeaderboardKlasse");
 const updateChallengeSelect = document.getElementById("updateChallengeSelect");
 const deleteChallengeSelect = document.getElementById("deleteChallengeSelect");
 const activeChallengeList = document.getElementById("activeChallenges");
@@ -48,6 +49,8 @@ const apiErrorMessages = new Map([
 	["Exercise with this title already created", "Eine Übung mit diesem Titel existiert bereits."],
 	["Exercise with this filename already created", "Eine Übung mit diesem Dateinamen existiert bereits."],
 	["Challenge not found", "Challenge nicht gefunden."],
+	["Invalid leaderboard class", "Ungültige Klasse für die Bestenliste."],
+	["A class is required", "Bitte wähle eine Klasse aus."],
 	["Challenge with this title already exists", "Eine Challenge mit diesem Titel existiert bereits."],
 	["Challenge with this filename already exists", "Eine Challenge mit diesem Dateinamen existiert bereits."],
 	["Challenge file has no registered randomizer", "Für diese Challenge-Datei ist kein Zufallsgenerator registriert."],
@@ -596,6 +599,14 @@ function updateAccountOptions() {
 		deleteAccountsByKlasseSelect.value = selectedKlasse;
 	}
 	deleteAccountsByKlasseSelect.disabled = classes.length === 0;
+	const selectedLeaderboardKlasse = resetLeaderboardKlasseSelect.value;
+	resetLeaderboardKlasseSelect.replaceChildren(new Option("Alle Klassen", ""));
+	for (const klasse of classes) {
+		resetLeaderboardKlasseSelect.add(new Option(klasse, klasse));
+	}
+	if (classes.includes(selectedLeaderboardKlasse)) {
+		resetLeaderboardKlasseSelect.value = selectedLeaderboardKlasse;
+	}
 	fillAccountUpdateForm();
 }
 
@@ -660,10 +671,13 @@ function reorderChallengeDraft() {
 	const activeIds = [...activeChallengeList.children].map((row) => Number(row.dataset.challengeId));
 	const inactiveIds = [...inactiveChallengeList.children].map((row) => Number(row.dataset.challengeId));
 	const byId = new Map(challenges.map((challenge) => [challenge.id, challenge]));
-	challenges = [
-		...activeIds.map((id, position) => ({ ...byId.get(id), active: true, position })),
-		...inactiveIds.map((id) => ({ ...byId.get(id), active: false, position: -1 })),
-	];
+	const activeCount = activeIds.length;
+	challenges = [...activeIds, ...inactiveIds].map((id, index) => {
+		const challenge = byId.get(id);
+		challenge.active = index < activeCount;
+		challenge.position = challenge.active ? index : -1;
+		return challenge;
+	});
 	updateChallengeDirtyState();
 }
 
@@ -696,10 +710,15 @@ function makeChallengeRow(challenge, list) {
 			<button class="move-button" type="button" aria-label="Challenge nach unten verschieben" title="Nach unten">&#8595;</button>
 			<span class="drag-grip" aria-hidden="true">&#8942;</span>
 		</div>`;
+	const challengeId = challenge.id;
 	row.querySelector(".chapter-row-title").textContent = challenge.title;
 	row.querySelector(".catalog-metadata").textContent = challenge.html_filename;
 	row.querySelector("input").addEventListener("change", (event) => {
-		challenge.active = event.target.checked;
+		const currentChallenge = challenges.find((item) => item.id === challengeId);
+		if (!currentChallenge) {
+			throw new Error(`Challenge ${challengeId} is no longer in the draft`);
+		}
+		currentChallenge.active = event.target.checked;
 		renderChallengeOrder();
 		reorderChallengeDraft();
 	});
@@ -902,6 +921,22 @@ document.getElementById("deleteChallengeForm").addEventListener("submit", async 
 		await apiRequest(`/api/challenges/delete/${challengeId}`, { method: "DELETE" });
 		await loadChallenges();
 		setStatus("Challenge gelöscht");
+	} catch (error) {
+		showError(error);
+	}
+});
+
+document.getElementById("resetChallengeLeaderboardForm").addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const klasse = resetLeaderboardKlasseSelect.value;
+	const scope = klasse ? `der Klasse „${klasse}“` : "aller Klassen";
+	if (!window.confirm(`Möchtest du die Challenge-Bestzeiten ${scope} zurücksetzen?`)) return;
+	try {
+		const query = klasse ? `?klasse=${encodeURIComponent(klasse)}` : "";
+		const result = await apiRequest(`/api/challenges/leaderboard/reset${query}`, {
+			method: "POST",
+		});
+		setStatus(`${result.reset} Bestzeiten ${scope} zurückgesetzt`);
 	} catch (error) {
 		showError(error);
 	}

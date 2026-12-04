@@ -1,5 +1,6 @@
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import main
@@ -225,3 +226,111 @@ async def test_vigenere_python_completion_unlocks_following_exercise(
         vigenere_python.id,
     ]
     assert progress_after.json()["locked_by"] == {}
+
+
+@pytest.mark.anyio
+async def test_progress_requires_an_active_chapter_and_learner_account(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_auth_headers: dict[str, str],
+    user_auth_headers: dict[str, str],
+):
+    inactive_chapter = models.Chapter(
+        title="Inactive progress chapter", position=-1, active=False
+    )
+    db_session.add(inactive_chapter)
+    await db_session.commit()
+
+    inactive_response = await client.get(
+        f"/api/progress/chapters/{inactive_chapter.id}",
+        headers=user_auth_headers,
+    )
+    missing_response = await client.get(
+        "/api/progress/chapters/99999",
+        headers=user_auth_headers,
+    )
+    admin_response = await client.get(
+        f"/api/progress/chapters/{inactive_chapter.id}",
+        headers=admin_auth_headers,
+    )
+    unauthenticated_response = await client.get(
+        f"/api/progress/chapters/{inactive_chapter.id}"
+    )
+
+    assert inactive_response.status_code == 404
+    assert inactive_response.json()["detail"] == "Chapter not found"
+    assert missing_response.status_code == 404
+    assert admin_response.status_code == 403
+    assert admin_response.json()["detail"] == "User account required"
+    assert unauthenticated_response.status_code == 401
+
+
+@pytest.mark.anyio
+async def test_free_exercise_completion_is_idempotent(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    user_auth_headers: dict[str, str],
+):
+    chapter = await add_chapter(db_session)
+    exercise = await add_exercise(db_session, chapter.id, "Free lesson", 0)
+    url = f"/api/progress/exercises/{exercise.id}/complete"
+
+    first_response = await client.post(url, headers=user_auth_headers)
+    repeated_response = await client.post(url, headers=user_auth_headers)
+    completions = await db_session.scalars(
+        select(models.ExerciseCompletion).where(
+            models.ExerciseCompletion.exercise_id == exercise.id
+        )
+    )
+
+    assert first_response.status_code == 200
+    assert first_response.json() == {"completed": True}
+    assert repeated_response.status_code == 200
+    assert repeated_response.json() == {"completed": True}
+    assert len(completions.all()) == 1
+
+
+@pytest.mark.anyio
+async def test_completion_rejects_missing_or_inactive_exercises(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    user_auth_headers: dict[str, str],
+):
+    inactive_chapter = models.Chapter(
+        title="Inactive completion chapter", position=-1, active=False
+    )
+    db_session.add(inactive_chapter)
+    await db_session.flush()
+    inactive_exercise = models.Exercise(
+        title="Inactive lesson",
+        html_filename="inactive-lesson.html",
+        solution=[],
+        chapter_id=inactive_chapter.id,
+        position=0,
+    )
+    unassigned_exercise = models.Exercise(
+        title="Unassigned lesson",
+        html_filename="unassigned-lesson.html",
+        solution=[],
+        chapter_id=None,
+        position=-1,
+    )
+    db_session.add_all([inactive_exercise, unassigned_exercise])
+    await db_session.commit()
+
+    inactive_response = await client.post(
+        f"/api/progress/exercises/{inactive_exercise.id}/complete",
+        headers=user_auth_headers,
+    )
+    unassigned_response = await client.post(
+        f"/api/progress/exercises/{unassigned_exercise.id}/complete",
+        headers=user_auth_headers,
+    )
+    missing_response = await client.post(
+        "/api/progress/exercises/99999/complete",
+        headers=user_auth_headers,
+    )
+
+    for response in (inactive_response, unassigned_response, missing_response):
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Exercise not found"

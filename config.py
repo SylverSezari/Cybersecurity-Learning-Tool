@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     )
 
     database_url: str
+    tunnel_token: str
 
     secret_key: SecretStr
     algorithm: str = "HS256"

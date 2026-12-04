@@ -11,6 +11,7 @@ from account_access import require_user_account
 from answer_validation import answers_match
 from challenge_pages import abandon_active_run, ordered_challenges
 from database import get_db
+from leaderboard import registered_klassen
 from randomized_challenges import (
     generate_practice_challenge,
     generate_randomized_challenge,
@@ -28,6 +29,39 @@ from schemas import (
 from security import Principal, get_current_principal, require_admin
 
 router = APIRouter()
+
+
+@router.post("/leaderboard/reset")
+async def reset_challenge_leaderboard(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    principal: Annotated[Principal, Depends(get_current_principal)],
+    klasse: str | None = None,
+):
+    """Clear saved challenge times for all learners or one registered class."""
+    require_admin(principal)
+    normalized_klasse = klasse.strip() if klasse is not None else None
+    if klasse is not None and not normalized_klasse:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="A class is required",
+        )
+    if normalized_klasse is not None:
+        klassen = await registered_klassen(db)
+        if normalized_klasse not in klassen:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid leaderboard class",
+            )
+
+    statement = update(models.Account).where(
+        models.Account.record_time.is_not(None)
+    )
+    if normalized_klasse is not None:
+        statement = statement.where(models.Account.klasse == normalized_klasse)
+
+    result = await db.execute(statement.values(record_time=None))
+    await db.commit()
+    return {"reset": result.rowcount}
 
 
 @router.post("/run/abandon", status_code=status.HTTP_204_NO_CONTENT)

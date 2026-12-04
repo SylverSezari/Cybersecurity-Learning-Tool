@@ -161,9 +161,12 @@ def test_rsa_challenges_are_stable_and_mathematically_consistent(
         assert challenge.expected_answers == [message]
 
 
-async def get_test_account(db_session: AsyncSession) -> models.Account:
+async def get_test_account(
+    db_session: AsyncSession,
+    username: str = "test_user",
+) -> models.Account:
     result = await db_session.execute(
-        select(models.Account).where(models.Account.username == "test_user")
+        select(models.Account).where(models.Account.username == username)
     )
     account = result.scalar_one()
     await db_session.refresh(account)
@@ -197,6 +200,246 @@ async def test_challenge_admin_api_exposes_no_answer_keys(
     assert "solution" not in admin_response.json()[0]
     assert learner_response.status_code == 403
     assert challenge.title == "Caesar encryption"
+
+
+@pytest.mark.anyio
+async def test_get_challenge_returns_one_definition_only_to_admin(
+    client: AsyncClient,
+    admin_auth_headers: dict[str, str],
+    user_auth_headers: dict[str, str],
+    db_session: AsyncSession,
+):
+    challenge = await add_challenge(
+        db_session, "Editable challenge", "caesar_encrypt.html", 0
+    )
+
+    response = await client.get(
+        f"/api/challenges/{challenge.id}", headers=admin_auth_headers
+    )
+    missing_response = await client.get(
+        "/api/challenges/99999", headers=admin_auth_headers
+    )
+    learner_response = await client.get(
+        f"/api/challenges/{challenge.id}", headers=user_auth_headers
+    )
+    unauthenticated_response = await client.get(f"/api/challenges/{challenge.id}")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": challenge.id,
+        "title": "Editable challenge",
+        "html_filename": "caesar_encrypt.html",
+        "position": 0,
+        "active": True,
+    }
+    assert missing_response.status_code == 404
+    assert missing_response.json()["detail"] == "Challenge not found"
+    assert learner_response.status_code == 403
+    assert unauthenticated_response.status_code == 401
+
+
+@pytest.mark.anyio
+async def test_admin_can_reset_all_challenge_leaderboard_times(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_auth_headers: dict[str, str],
+):
+    accounts = [
+        models.Account(
+            username="reset_all_first",
+            password_hash="test-hash",
+            klasse="7A",
+            record_time=12_000,
+            previous_record_time=14_000,
+        ),
+        models.Account(
+            username="reset_all_second",
+            password_hash="test-hash",
+            klasse="7B",
+            record_time=16_000,
+        ),
+        models.Account(
+            username="reset_all_without_time",
+            password_hash="test-hash",
+            klasse="7A",
+        ),
+    ]
+    db_session.add_all(accounts)
+    await db_session.commit()
+
+    response = await client.post(
+        "/api/challenges/leaderboard/reset",
+        headers=admin_auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"reset": 2}
+    for account in accounts:
+        await db_session.refresh(account)
+        assert account.record_time is None
+    assert accounts[0].previous_record_time == 14_000
+
+
+@pytest.mark.anyio
+async def test_admin_can_reset_only_one_klasse_leaderboard_times(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_auth_headers: dict[str, str],
+):
+    selected = models.Account(
+        username="reset_selected",
+        password_hash="test-hash",
+        klasse="7A",
+        record_time=12_000,
+    )
+    other_class = models.Account(
+        username="reset_other_class",
+        password_hash="test-hash",
+        klasse="7B",
+        record_time=16_000,
+    )
+    no_record = models.Account(
+        username="reset_selected_no_record",
+        password_hash="test-hash",
+        klasse="7A",
+    )
+    db_session.add_all([selected, other_class, no_record])
+    await db_session.commit()
+
+    response = await client.post(
+        "/api/challenges/leaderboard/reset",
+        params={"klasse": " 7A "},
+        headers=admin_auth_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"reset": 1}
+    await db_session.refresh(selected)
+    await db_session.refresh(other_class)
+    await db_session.refresh(no_record)
+    assert selected.record_time is None
+    assert other_class.record_time == 16_000
+    assert no_record.record_time is None
+
+
+@pytest.mark.anyio
+async def test_challenge_leaderboard_reset_requires_admin_and_valid_class(
+    client: AsyncClient,
+    admin_auth_headers: dict[str, str],
+    user_auth_headers: dict[str, str],
+):
+    unauthenticated = await client.post("/api/challenges/leaderboard/reset")
+    learner = await client.post(
+        "/api/challenges/leaderboard/reset",
+        headers=user_auth_headers,
+    )
+    invalid_class = await client.post(
+        "/api/challenges/leaderboard/reset",
+        params={"klasse": "not-registered"},
+        headers=admin_auth_headers,
+    )
+    blank_class = await client.post(
+        "/api/challenges/leaderboard/reset",
+        params={"klasse": "  "},
+        headers=admin_auth_headers,
+    )
+
+    assert unauthenticated.status_code == 401
+    assert learner.status_code == 403
+    assert invalid_class.status_code == 400
+    assert invalid_class.json()["detail"] == "Invalid leaderboard class"
+    assert blank_class.status_code == 422
+    assert blank_class.json()["detail"] == "A class is required"
+
+
+@pytest.mark.anyio
+async def test_admin_page_includes_class_scoped_leaderboard_reset_control(
+    client: AsyncClient,
+):
+    response = await client.get("/account")
+
+    assert response.status_code == 200
+    assert 'id="resetChallengeLeaderboardForm"' in response.text
+    assert 'id="resetLeaderboardKlasse"' in response.text
+    assert "Alle Klassen" in response.text
+    assert "Bestzeiten zurücksetzen" in response.text
+
+
+@pytest.mark.anyio
+async def test_admin_can_delete_challenge_and_clear_run_state(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_auth_headers: dict[str, str],
+    test_account_factory,
+):
+    await test_account_factory("challenge_delete_user")
+    challenge = await add_challenge(
+        db_session, "Removed challenge", "caesar_encrypt.html", 0
+    )
+    account = await get_test_account(db_session, "challenge_delete_user")
+    account.record_time = 18_000
+    account.start_time = datetime.now(UTC)
+    account.end_time = datetime.now(UTC)
+    account.previous_record_time = 21_000
+    account.current_challenge_id = challenge.id
+    account.current_challenge_complete = True
+    await db_session.commit()
+
+    response = await client.delete(
+        f"/api/challenges/delete/{challenge.id}", headers=admin_auth_headers
+    )
+
+    assert response.status_code == 204
+    assert await db_session.get(models.Challenge, challenge.id) is None
+    await db_session.refresh(account)
+    assert account.start_time is None
+    assert account.end_time is None
+    assert account.previous_record_time is None
+    assert account.current_challenge_id is None
+    assert account.current_challenge_complete is False
+    assert account.record_time == 18_000
+
+    missing_response = await client.delete(
+        "/api/challenges/delete/99999", headers=admin_auth_headers
+    )
+    assert missing_response.status_code == 404
+    assert missing_response.json()["detail"] == "Challenge not found"
+
+
+@pytest.mark.anyio
+async def test_abandon_challenge_run_clears_only_an_active_user_run(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    user_auth_headers: dict[str, str],
+):
+    challenge = await add_challenge(
+        db_session, "Abandoned challenge", "caesar_encrypt.html", 0
+    )
+    account = await get_test_account(db_session)
+    account.record_time = 15_000
+    account.start_time = datetime.now(UTC)
+    account.previous_record_time = 17_000
+    account.current_challenge_id = challenge.id
+    account.current_challenge_complete = True
+    await db_session.commit()
+
+    response = await client.post(
+        "/api/challenges/run/abandon", headers=user_auth_headers
+    )
+
+    assert response.status_code == 204
+    await db_session.refresh(account)
+    assert account.start_time is None
+    assert account.end_time is None
+    assert account.previous_record_time is None
+    assert account.current_challenge_id is None
+    assert account.current_challenge_complete is False
+    assert account.record_time == 15_000
+
+    repeated_response = await client.post(
+        "/api/challenges/run/abandon", headers=user_auth_headers
+    )
+    assert repeated_response.status_code == 204
 
 
 @pytest.mark.anyio
@@ -307,6 +550,213 @@ async def test_admin_can_create_update_and_order_randomized_challenges(
     assert order_response.status_code == 200
     assert first_response.json()["active"] is False
     assert [item["id"] for item in order_response.json()] == [second_id, first_id]
+
+
+@pytest.mark.anyio
+async def test_challenge_create_and_update_reject_case_insensitive_duplicates(
+    client: AsyncClient,
+    admin_auth_headers: dict[str, str],
+    db_session: AsyncSession,
+):
+    first = await add_challenge(
+        db_session, "Existing title", "caesar_encrypt.html", 0
+    )
+    second = await add_challenge(
+        db_session, "Second title", "caesar_decrypt.html", 1
+    )
+
+    duplicate_title = await client.post(
+        "/api/challenges",
+        headers=admin_auth_headers,
+        json={"title": "EXISTING TITLE", "html_filename": "rsa_encrypt.html"},
+    )
+    duplicate_filename = await client.post(
+        "/api/challenges",
+        headers=admin_auth_headers,
+        json={"title": "Third title", "html_filename": "caesar_decrypt.html"},
+    )
+    update_title = await client.put(
+        f"/api/challenges/update/{second.id}",
+        headers=admin_auth_headers,
+        json={"title": "existing title"},
+    )
+    update_filename = await client.put(
+        f"/api/challenges/update/{second.id}",
+        headers=admin_auth_headers,
+        json={"html_filename": first.html_filename},
+    )
+    update_unregistered = await client.put(
+        f"/api/challenges/update/{second.id}",
+        headers=admin_auth_headers,
+        json={"html_filename": "static.html"},
+    )
+    missing_update = await client.put(
+        "/api/challenges/update/99999",
+        headers=admin_auth_headers,
+        json={"title": "Missing challenge"},
+    )
+
+    assert duplicate_title.status_code == 409
+    assert duplicate_title.json()["detail"] == "Challenge with this title already exists"
+    assert duplicate_filename.status_code == 409
+    assert duplicate_filename.json()["detail"] == (
+        "Challenge with this filename already exists"
+    )
+    assert update_title.status_code == 409
+    assert update_title.json()["detail"] == "Challenge with this title already exists"
+    assert update_filename.status_code == 409
+    assert update_filename.json()["detail"] == (
+        "Challenge with this filename already exists"
+    )
+    assert update_unregistered.status_code == 422
+    assert update_unregistered.json()["detail"] == (
+        "Challenge file has no registered randomizer"
+    )
+    assert missing_update.status_code == 404
+    assert missing_update.json()["detail"] == "Challenge not found"
+
+
+@pytest.mark.anyio
+async def test_challenge_order_requires_each_definition_exactly_once(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_auth_headers: dict[str, str],
+):
+    first = await add_challenge(
+        db_session, "Order first", "caesar_encrypt.html", 0
+    )
+    second = await add_challenge(
+        db_session, "Order second", "caesar_decrypt.html", 1, active=False
+    )
+
+    incomplete = await client.put(
+        "/api/challenges/order",
+        headers=admin_auth_headers,
+        json={"challenge_ids": [first.id]},
+    )
+    duplicate = await client.put(
+        "/api/challenges/order",
+        headers=admin_auth_headers,
+        json={"challenge_ids": [first.id, first.id]},
+    )
+    unknown = await client.put(
+        "/api/challenges/order",
+        headers=admin_auth_headers,
+        json={"challenge_ids": [first.id, 99999]},
+    )
+    valid = await client.put(
+        "/api/challenges/order",
+        headers=admin_auth_headers,
+        json={"challenge_ids": [second.id, first.id]},
+    )
+
+    for response in (incomplete, duplicate, unknown):
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Include each challenge exactly once"
+    assert valid.status_code == 200
+    ordered = {item["id"]: item for item in valid.json()}
+    assert [item["id"] for item in valid.json()] == [second.id, first.id]
+    assert ordered[second.id]["position"] == -1
+    assert ordered[first.id]["position"] == 0
+
+
+@pytest.mark.anyio
+async def test_challenge_activation_rejects_duplicate_positions_and_incomplete_ids(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_auth_headers: dict[str, str],
+):
+    first = await add_challenge(
+        db_session, "Activation first", "caesar_encrypt.html", 0
+    )
+    second = await add_challenge(
+        db_session, "Activation second", "caesar_decrypt.html", 1
+    )
+
+    duplicate_position = await client.put(
+        "/api/challenges/activation/change",
+        headers=admin_auth_headers,
+        json={
+            "challenges": [
+                {"challenge_id": first.id, "position": 0, "active": True},
+                {"challenge_id": second.id, "position": 0, "active": True},
+            ]
+        },
+    )
+    incomplete = await client.put(
+        "/api/challenges/activation/change",
+        headers=admin_auth_headers,
+        json={
+            "challenges": [
+                {"challenge_id": first.id, "position": 0, "active": True}
+            ]
+        },
+    )
+
+    assert duplicate_position.status_code == 400
+    assert duplicate_position.json()["detail"] == (
+        "Assigned challenge positions must be unique"
+    )
+    assert incomplete.status_code == 400
+    assert incomplete.json()["detail"] == (
+        "Include each existing challenge exactly once"
+    )
+
+
+@pytest.mark.anyio
+async def test_user_challenge_check_requires_current_active_run(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    user_auth_headers: dict[str, str],
+):
+    current = await add_challenge(
+        db_session, "Current check", "caesar_encrypt.html", 0
+    )
+    next_challenge = await add_challenge(
+        db_session, "Next check", "caesar_decrypt.html", 1
+    )
+    inactive = await add_challenge(
+        db_session,
+        "Inactive check",
+        "vigenere_encrypt.html",
+        2,
+        active=False,
+    )
+    account = await get_test_account(db_session)
+
+    no_run_response = await client.post(
+        f"/api/challenges/{current.id}/check",
+        headers=user_auth_headers,
+        json={"answers": ["anything"]},
+    )
+
+    account.start_time = datetime.now(UTC)
+    account.current_challenge_id = current.id
+    await db_session.commit()
+    wrong_current_response = await client.post(
+        f"/api/challenges/{next_challenge.id}/check",
+        headers=user_auth_headers,
+        json={"answers": ["anything"]},
+    )
+
+    account.current_challenge_id = inactive.id
+    await db_session.commit()
+    inactive_response = await client.post(
+        f"/api/challenges/{inactive.id}/check",
+        headers=user_auth_headers,
+        json={"answers": ["anything"]},
+    )
+
+    assert no_run_response.status_code == 409
+    assert no_run_response.json()["detail"] == "No active challenge run"
+    assert wrong_current_response.status_code == 409
+    assert wrong_current_response.json()["detail"] == "Challenge is not current"
+    assert inactive_response.status_code == 404
+    assert inactive_response.json()["detail"] == "Challenge not found"
+    await db_session.refresh(account)
+    assert account.start_time is None
+    assert account.current_challenge_id is None
+    assert account.current_challenge_complete is False
 
 
 @pytest.mark.anyio

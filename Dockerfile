@@ -1,6 +1,6 @@
 ## Dockerfile
 # BUILD STAGE
-FROM python:3.15.2-slim-bookworm AS builder
+FROM python:3.15 AS builder
 
 # Copy UV binary from official image
 COPY --from=ghcr.io/astral-sh/uv:0.11.6 /uv /uvx /bin/
@@ -21,7 +21,7 @@ COPY . ./
 RUN uv sync --locked --no-dev
 
 # PRODUCTION STAGE
-FROM python:3.15.2-slim-bookworm
+FROM python:3.15
 
 WORKDIR /app
 
@@ -34,7 +34,7 @@ COPY --from=builder --chown=appuser:appuser /app /app
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV PYTHONUNBUFFERED=1
-ENV PORT=8080
+ENV PORT=8123
 
 # exec replaces shell so fastapi receives SIGTERM for clean shutdown
 CMD ["/bin/sh", "-c", "exec fastapi run --host 0.0.0.0 --port \"$PORT\" --proxy-headers --forwarded-allow-ips '*'"]
